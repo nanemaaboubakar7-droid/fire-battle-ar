@@ -14,12 +14,16 @@ import android.view.Gravity
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import android.os.CountDownTimer
 import kotlin.random.Random
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.NetworkInterface
 
 class MainActivity : Activity() {
     private lateinit var root: FrameLayout
@@ -36,6 +40,9 @@ class MainActivity : Activity() {
     private var seconds = 120
     private var roundOver = false
     private val requestCamera = 41
+    @Volatile private var serverSocket: ServerSocket? = null
+    @Volatile private var peerSocket: Socket? = null
+    @Volatile private var networkStatus = "HORS LIGNE"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,7 +86,88 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun beginCameraGame() {
+
+    private fun hostLocalGame() {
+        closeNetwork()
+        val ip = localWifiIp()
+        val info = if (ip == null) "Connecte d'abord ce téléphone au Wi-Fi ou active son point d'accès." else
+            "1. Active le point d'accès Wi-Fi dans Android.\n2. Connecte le deuxième téléphone.\n3. Donne-lui cette adresse : $ip\n\nPort : 45454"
+        android.app.AlertDialog.Builder(this)
+            .setTitle("HÉBERGER LA PARTIE")
+            .setMessage(info)
+            .setPositiveButton("DÉMARRER L’HÔTE") { _, _ -> startLocalServer() }
+            .setNegativeButton("FERMER", null).show()
+    }
+
+    private fun startLocalServer() {
+        Thread {
+            try {
+                val server = ServerSocket(45454)
+                serverSocket = server
+                runOnUiThread { Toast.makeText(this, "Hôte prêt • port 45454", Toast.LENGTH_LONG).show() }
+                val client = server.accept()
+                peerSocket = client
+                val input = client.getInputStream().bufferedReader()
+                val output = client.getOutputStream().bufferedWriter()
+                val hello = input.readLine()
+                if (hello == "FIRE_BATTLE_HELLO") {
+                    output.write("FIRE_BATTLE_OK\n"); output.flush()
+                    networkStatus = "JOUEUR CONNECTÉ"
+                    runOnUiThread { Toast.makeText(this, "Deuxième téléphone connecté !", Toast.LENGTH_LONG).show() }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "Connexion hôte interrompue : ${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
+    private fun joinLocalGame() {
+        val field = EditText(this).apply { hint = "Adresse IP de l’hôte"; setSingleLine(true) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("REJOINDRE LA PARTIE")
+            .setMessage("Connecte ce téléphone au point d’accès de l’hôte, puis saisis son adresse IP locale.")
+            .setView(field)
+            .setPositiveButton("SE CONNECTER") { _, _ -> connectToHost(field.text.toString().trim()) }
+            .setNegativeButton("ANNULER", null).show()
+    }
+
+    private fun connectToHost(ip: String) {
+        Thread {
+            try {
+                val socket = Socket(ip, 45454)
+                peerSocket = socket
+                val output = socket.getOutputStream().bufferedWriter()
+                val input = socket.getInputStream().bufferedReader()
+                output.write("FIRE_BATTLE_HELLO\n"); output.flush()
+                if (input.readLine() == "FIRE_BATTLE_OK") {
+                    networkStatus = "CONNECTÉ À L’HÔTE"
+                    runOnUiThread { Toast.makeText(this, "Connexion Wi-Fi réussie !", Toast.LENGTH_LONG).show() }
+                } else socket.close()
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "Échec : vérifie le Wi-Fi et l'adresse IP. ${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
+    private fun localWifiIp(): String? {
+        return try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val addresses = interfaces.nextElement().inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val address = addresses.nextElement()
+                    if (!address.isLoopbackAddress && address is java.net.Inet4Address && address.isSiteLocalAddress) return address.hostAddress
+                }
+            }
+            null
+        } catch (_: Exception) { null }
+    }
+
+    private fun closeNetwork() {
+        try { peerSocket?.close(); serverSocket?.close() } catch (_: Exception) {}
+        peerSocket = null; serverSocket = null; networkStatus = "HORS LIGNE"
+    }
+\n    private fun beginCameraGame() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), requestCamera)
             return
@@ -185,7 +273,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() { stopCamera(); super.onPause() }
-    override fun onDestroy() { stopCamera(); super.onDestroy() }
+    override fun onDestroy() { stopCamera(); closeNetwork(); super.onDestroy() }
 
     private class HoloOverlay(context: Context, private val onScan: () -> Unit) : View(context) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
