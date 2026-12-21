@@ -12,7 +12,7 @@ Prototype Android de jeu mobile en réalité augmentée, prévu pour **2 joueurs
 ## État actuel
 - Structure Android native en Kotlin.
 - Menu principal, écran de création de salle et saisie d'un code à 4 chiffres.
-- Démo locale de collecte d'orbes tactiles.
+- Manche solo de 2 minutes avec collecte d'orbes, score, fin de manche et possibilité de rejouer.
 - Compilation APK debug automatisée avec GitHub Actions.
 
 ## À développer
