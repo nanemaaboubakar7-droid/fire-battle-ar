@@ -94,6 +94,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildCameraGame() {
+        stopCamera()
         score = 0; seconds = 120; roundOver = false
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         preview = TextureView(this)
@@ -134,7 +135,13 @@ class MainActivity : Activity() {
             }
             override fun onFinish() {
                 roundOver = true; clock.text = "00:00"
-                Toast.makeText(this@MainActivity, "Manche terminée • $score scans", Toast.LENGTH_LONG).show()
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("MANCHE TERMINÉE")
+                    .setMessage("Tu as scanné $score balise(s) en 2 minutes.")
+                    .setCancelable(false)
+                    .setPositiveButton("REJOUER") { _, _ -> buildCameraGame() }
+                    .setNegativeButton("MENU") { _, _ -> showHome() }
+                    .show()
             }
         }.start()
     }
