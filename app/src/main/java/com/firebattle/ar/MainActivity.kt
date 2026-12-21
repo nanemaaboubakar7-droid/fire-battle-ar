@@ -159,7 +159,7 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams(-1, 32, Gravity.BOTTOM))
         setContentView(root)
 
-        roundTimer = object : CountDownTimer(60_000, 1_000) {
+        roundTimer = object : CountDownTimer(120_000, 1_000) {
             override fun onTick(millisUntilFinished: Long) {
                 timerLabel.text = "${millisUntilFinished / 1000} s"
             }
