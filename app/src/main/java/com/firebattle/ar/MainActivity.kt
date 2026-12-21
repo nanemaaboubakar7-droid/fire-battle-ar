@@ -124,12 +124,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(18, 8, 18, 8)
         }
-        scoreLabel = label("ORbes : 0", 18f, Color.WHITE)
+        scoreLabel = label("ORBES : 0", 18f, Color.WHITE)
         header.addView(scoreLabel, LinearLayout.LayoutParams(0, 52, 1f))
         header.addView(actionButton("QUITTER") { showHome() },
             LinearLayout.LayoutParams(130, 48))
         root.addView(header, FrameLayout.LayoutParams(-1, 60, Gravity.TOP))
-        val arena = OrbArena {
+        val arena = OrbArena(this) {
             score++
             scoreLabel.text = "ORBES : $score"
         }
@@ -145,7 +145,7 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private class OrbArena(private val onCollect: () -> Unit) : View(null) {
+    private class OrbArena(context: android.content.Context, private val onCollect: () -> Unit) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val orbs = mutableListOf<Pair<Float, Float>>()
         private val random = Random(42)
