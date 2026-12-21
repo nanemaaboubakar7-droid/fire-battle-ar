@@ -43,6 +43,8 @@ class MainActivity : Activity() {
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var peerSocket: Socket? = null
     @Volatile private var networkStatus = "HORS LIGNE"
+    @Volatile private var networkWriter: java.io.BufferedWriter? = null
+    @Volatile private var remoteScore = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -149,7 +151,34 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun localWifiIp(): String? {
+
+    private fun sendNetworkMessage(message: String) {
+        Thread {
+            try {
+                synchronized(this) {
+                    networkWriter?.apply { write(message); newLine(); flush() }
+                }
+            } catch (_: Exception) { networkStatus = "CONNEXION PERDUE" }
+        }.start()
+    }
+
+    private fun listenForNetworkMessages(reader: java.io.BufferedReader) {
+        try {
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.startsWith("SCAN:")) {
+                    remoteScore = line.substringAfter("SCAN:").toIntOrNull() ?: remoteScore
+                    runOnUiThread {
+                        if (::hud.isInitialized) hud.text = "VOUS : $score   •   ADVERSAIRE : $remoteScore"
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            networkStatus = "CONNEXION PERDUE"
+            runOnUiThread { Toast.makeText(this, "Connexion avec l'autre téléphone interrompue.", Toast.LENGTH_LONG).show() }
+        }
+    }
+\n    private fun localWifiIp(): String? {
         return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
             while (interfaces.hasMoreElements()) {
@@ -165,7 +194,7 @@ class MainActivity : Activity() {
 
     private fun closeNetwork() {
         try { peerSocket?.close(); serverSocket?.close() } catch (_: Exception) {}
-        peerSocket = null; serverSocket = null; networkStatus = "HORS LIGNE"
+        peerSocket = null; serverSocket = null; networkWriter = null; networkStatus = "HORS LIGNE"; remoteScore = 0
     }
 \n    private fun beginCameraGame() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -195,7 +224,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(14, 8, 14, 8); background = panel(Color.argb(190, 3, 12, 27), 14f)
         }
-        hud = text("SCAN : 0", 17f, Color.CYAN)
+        hud = text("VOUS : 0   •   ADVERSAIRE : $remoteScore", 15f, Color.CYAN)
         clock = text("02:00", 17f, Color.WHITE)
         top.addView(hud, LinearLayout.LayoutParams(0, 48, 1f))
         top.addView(clock, LinearLayout.LayoutParams(0, 48, 1f))
