@@ -2,11 +2,11 @@ package com.firebattle.ar
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.os.Bundle
+import android.os.CountDownTimer
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RectF
-import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -22,6 +22,9 @@ class MainActivity : Activity() {
     private var score = 0
     private var roomCode = "4827"
     private lateinit var scoreLabel: TextView
+    private lateinit var timerLabel: TextView
+    private var roundTimer: CountDownTimer? = null
+    private var roundFinished = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,6 +33,11 @@ class MainActivity : Activity() {
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         )
         showHome()
+    }
+
+    override fun onDestroy() {
+        roundTimer?.cancel()
+        super.onDestroy()
     }
 
     private fun base(): FrameLayout = FrameLayout(this).apply {
@@ -55,6 +63,7 @@ class MainActivity : Activity() {
         }
 
     private fun showHome() {
+        roundTimer?.cancel()
         root = base()
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -62,15 +71,15 @@ class MainActivity : Activity() {
             setPadding(28, 12, 28, 12)
         }
         panel.addView(label("FIRE BATTLE", 32f))
-        panel.addView(label("HOLOGRAM ARENA  •  MULTIJOUEUR LOCAL", 12f, Color.rgb(74, 211, 255)))
-        panel.addView(label("Explore la zone et collecte les orbes lumineux.", 14f, Color.LTGRAY))
+        panel.addView(label("HOLOGRAM ARENA  •  2 JOUEURS MAX.", 12f, Color.rgb(74, 211, 255)))
+        panel.addView(label("Collecte les orbes avant la fin du chrono.", 14f, Color.LTGRAY))
         panel.addView(actionButton("CRÉER UNE SALLE") { showLobby(true) },
             LinearLayout.LayoutParams(260, 58).apply { topMargin = 28 })
         panel.addView(actionButton("REJOINDRE UNE SALLE") { askRoomCode() },
             LinearLayout.LayoutParams(260, 58).apply { topMargin = 12 })
-        panel.addView(actionButton("ESSAYER LA DÉMO") { startArena() },
+        panel.addView(actionButton("JOUER EN SOLO") { startArena() },
             LinearLayout.LayoutParams(260, 58).apply { topMargin = 12 })
-        panel.addView(label("Prototype jouable • Mode démo sur cet appareil", 11f, Color.GRAY))
+        panel.addView(label("Démo locale • Connexion à deux téléphones en préparation", 11f, Color.GRAY))
         root.addView(panel, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         setContentView(root)
     }
@@ -83,10 +92,10 @@ class MainActivity : Activity() {
             setPadding(24, 16, 24, 16)
         }
         panel.addView(label(if (host) "SALLE CRÉÉE" else "REJOINDRE", 28f))
-        panel.addView(label(if (host) "CODE DE SALLE : $roomCode" else "Salle locale", 20f, Color.rgb(74, 211, 255)))
+        panel.addView(label(if (host) "CODE DE SALLE : $roomCode" else "Code saisi : $roomCode", 20f, Color.rgb(74, 211, 255)))
         panel.addView(label("Joueurs : 1 / 2", 16f, Color.LTGRAY))
-        panel.addView(label("En attente de la connexion réseau locale.", 12f, Color.GRAY))
-        panel.addView(actionButton("LANCER LA DÉMO") { startArena() },
+        panel.addView(label("Le multijoueur réseau arrive dans la prochaine étape.", 12f, Color.GRAY))
+        panel.addView(actionButton("LANCER LA DÉMO SOLO") { startArena() },
             LinearLayout.LayoutParams(250, 58).apply { topMargin = 24 })
         panel.addView(actionButton("RETOUR") { showHome() },
             LinearLayout.LayoutParams(250, 54).apply { topMargin = 10 })
@@ -117,21 +126,27 @@ class MainActivity : Activity() {
     }
 
     private fun startArena() {
+        roundTimer?.cancel()
         score = 0
+        roundFinished = false
         root = base()
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(18, 8, 18, 8)
+            setPadding(12, 6, 12, 6)
         }
-        scoreLabel = label("ORBES : 0", 18f, Color.WHITE)
+        scoreLabel = label("ORBES : 0", 17f, Color.WHITE)
+        timerLabel = label("60 s", 17f, Color.rgb(74, 211, 255))
         header.addView(scoreLabel, LinearLayout.LayoutParams(0, 52, 1f))
+        header.addView(timerLabel, LinearLayout.LayoutParams(0, 52, 1f))
         header.addView(actionButton("QUITTER") { showHome() },
-            LinearLayout.LayoutParams(130, 48))
+            LinearLayout.LayoutParams(116, 48))
         root.addView(header, FrameLayout.LayoutParams(-1, 60, Gravity.TOP))
         val arena = OrbArena(this) {
-            score++
-            scoreLabel.text = "ORBES : $score"
+            if (!roundFinished) {
+                score++
+                scoreLabel.text = "ORBES : $score"
+            }
         }
         val arenaParams = FrameLayout.LayoutParams(-1, -1).apply {
             topMargin = 60
@@ -140,15 +155,32 @@ class MainActivity : Activity() {
             rightMargin = 12
         }
         root.addView(arena, arenaParams)
-        val hint = label("TOUCHE LES ORBES HOLOGRAPHIQUES", 12f, Color.rgb(74, 211, 255))
-        root.addView(hint, FrameLayout.LayoutParams(-1, 32, Gravity.BOTTOM))
+        root.addView(label("TOUCHE LES ORBES HOLOGRAPHIQUES", 12f, Color.rgb(74, 211, 255)),
+            FrameLayout.LayoutParams(-1, 32, Gravity.BOTTOM))
         setContentView(root)
+
+        roundTimer = object : CountDownTimer(60_000, 1_000) {
+            override fun onTick(millisUntilFinished: Long) {
+                timerLabel.text = "${millisUntilFinished / 1000} s"
+            }
+            override fun onFinish() {
+                roundFinished = true
+                timerLabel.text = "TERMINÉ"
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("FIN DE LA MANCHE")
+                    .setMessage("Tu as collecté $score orbe(s) !")
+                    .setCancelable(false)
+                    .setPositiveButton("REJOUER") { _, _ -> startArena() }
+                    .setNegativeButton("MENU") { _, _ -> showHome() }
+                    .show()
+            }
+        }.start()
     }
 
     private class OrbArena(context: android.content.Context, private val onCollect: () -> Unit) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val orbs = mutableListOf<Pair<Float, Float>>()
-        private val random = Random(42)
+        private val random = Random(System.nanoTime())
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -162,9 +194,9 @@ class MainActivity : Activity() {
             var y = 0f
             while (y < height) { canvas.drawLine(0f, y, width.toFloat(), y, paint); y += step }
             paint.style = Paint.Style.FILL
-            if (orbs.isEmpty()) repeat(8) {
-                orbs.add(Pair(70f + random.nextFloat() * (width - 140f).coerceAtLeast(1f),
-                    70f + random.nextFloat() * (height - 140f).coerceAtLeast(1f)))
+            if (orbs.isEmpty()) repeat(9) {
+                orbs.add(Pair(65f + random.nextFloat() * (width - 130f).coerceAtLeast(1f),
+                    65f + random.nextFloat() * (height - 130f).coerceAtLeast(1f)))
             }
             orbs.forEach { (ox, oy) ->
                 paint.color = Color.argb(55, 40, 210, 255)
@@ -176,7 +208,7 @@ class MainActivity : Activity() {
             }
             paint.color = Color.WHITE
             paint.textSize = 13f
-            canvas.drawText("ZONE DE DÉMO", 16f, 24f, paint)
+            canvas.drawText("ZONE DE JEU", 16f, 24f, paint)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
