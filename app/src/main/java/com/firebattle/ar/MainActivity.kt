@@ -1,28 +1,16 @@
 package com.firebattle.ar
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.SurfaceTexture
+import android.graphics.*
 import android.graphics.drawable.GradientDrawable
-import android.hardware.camera2.CameraCaptureSession
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraDevice
-import android.hardware.camera2.CameraManager
-import android.hardware.camera2.CameraMetadata
-import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.*
 import android.os.Bundle
-import android.os.CountDownTimer
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -30,579 +18,203 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import kotlin.math.min
+import android.os.CountDownTimer
 import kotlin.random.Random
 
 class MainActivity : Activity() {
-    private var cameraPreview: CameraPreview? = null
-    private var markerOverlay: MarkerOverlay? = null
-    private var radar: MiniRadar? = null
-    private var scoreText: TextView? = null
-    private var timerText: TextView? = null
-    private var cameraText: TextView? = null
-    private var shieldText: TextView? = null
-    private var timer: CountDownTimer? = null
+    private lateinit var root: FrameLayout
+    private lateinit var preview: TextureView
+    private var camera: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var worker: HandlerThread? = null
+    private var handler: Handler? = null
+    private var roundTimer: CountDownTimer? = null
+    private lateinit var hud: TextView
+    private lateinit var clock: TextView
+    private lateinit var overlay: HoloOverlay
     private var score = 0
-    private var remaining = ROUND_MS
-    private var scanOn = false
-    private var shieldOn = false
-    private var pendingCamera = false
-    private var finished = false
-
-    companion object {
-        private const val CAMERA_REQUEST = 410
-        private const val ROUND_MS = 120_000L
-    }
+    private var seconds = 120
+    private var roundOver = false
+    private val requestCamera = 41
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        hideBars()
+        window.decorView.systemUiVisibility = 5894 or 1024 or 512
         showHome()
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            cameraPreview?.openIfReady()
-        }
+    private fun panel(color: Int, radius: Float = 16f) = GradientDrawable().apply {
+        setColor(color); cornerRadius = radius
+        setStroke(2, Color.argb(170, 50, 205, 255))
     }
 
-    override fun onPause() {
-        cameraPreview?.closeCamera()
-        super.onPause()
-    }
-
-    override fun onDestroy() {
-        timer?.cancel()
-        cameraPreview?.closeCamera()
-        super.onDestroy()
-    }
-
-    private fun hideBars() {
-        window.decorView.systemUiVisibility = (
-            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-            )
-    }
-
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
-
-    private fun panel(fill: Int, edge: Int, radius: Int = 14): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(fill)
-            cornerRadius = dp(radius).toFloat()
-            setStroke(dp(1), edge)
-        }
-
-    private fun text(value: String, size: Float, color: Int = Color.WHITE): TextView =
+    private fun text(value: String, size: Float, color: Int = Color.WHITE) =
         TextView(this).apply {
-            text = value
-            textSize = size
-            setTextColor(color)
-            gravity = Gravity.CENTER
+            text = value; textSize = size; setTextColor(color)
+            gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
         }
 
-    private fun homeButton(value: String, edge: Int, action: () -> Unit): TextView =
-        TextView(this).apply {
-            text = value
-            textSize = 13f
-            letterSpacing = 0.05f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = panel(Color.rgb(13, 25, 39), edge, 15)
-            isClickable = true
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            setOnClickListener { action() }
-        }
+    private fun button(value: String, action: () -> Unit) = TextView(this).apply {
+        text = value; textSize = 14f; setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+        background = panel(Color.argb(220, 5, 23, 48), 24f)
+        setPadding(18, 12, 18, 12); setOnClickListener { action() }
+    }
 
     private fun showHome() {
-        timer?.cancel()
-        cameraPreview?.closeCamera()
-        cameraPreview = null
-        markerOverlay = null
-        val page = FrameLayout(this).apply { setBackgroundColor(Color.rgb(5, 10, 18)) }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(20), dp(12), dp(20), dp(12))
+        stopCamera()
+        root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(4, 10, 22)) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(24, 20, 24, 20)
+            background = panel(Color.argb(235, 8, 20, 40), 28f)
         }
-        content.addView(text("FIRE BATTLE", 34f))
-        content.addView(text("AR EXPLORATION  •  2 JOUEURS MAX.", 12f, Color.rgb(75, 225, 215)))
-        content.addView(text("Explore ton environnement et récupère les balises holographiques.", 14f, Color.LTGRAY))
-        content.addView(homeButton("DÉMARRER • MODE CAMÉRA", Color.rgb(40, 205, 190)) {
-            startArena()
-        }, LinearLayout.LayoutParams(dp(310), dp(54)).apply { topMargin = dp(22) })
-        content.addView(homeButton("MODE 2 JOUEURS • EN PRÉPARATION", Color.rgb(235, 160, 55)) {
-            AlertDialog.Builder(this)
-                .setTitle("Mode duo")
-                .setMessage("La connexion entre deux téléphones n'est pas encore programmée.")
-                .setPositiveButton("OK", null).show()
-        }, LinearLayout.LayoutParams(dp(310), dp(50)).apply { topMargin = dp(10) })
-        content.addView(text("Prototype caméra : balises superposées à l'image. Le suivi spatial AR et le réseau restent à développer.", 10f, Color.LTGRAY))
-        page.addView(content, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        setContentView(page)
+        box.addView(text("FIRE BATTLE", 34f))
+        box.addView(text("HOLOGRAM ARENA  •  2 JOUEURS MAX", 13f, Color.CYAN))
+        box.addView(text("CAMÉRA + MARQUEURS HOLOGRAPHIQUES", 12f, Color.LTGRAY))
+        box.addView(button("OUVRIR LA CAMÉRA") { beginCameraGame() },
+            LinearLayout.LayoutParams(270, 58).apply { topMargin = 26 })
+        box.addView(text("Démo AR : marqueurs virtuels à scanner", 11f, Color.GRAY))
+        root.addView(box, FrameLayout.LayoutParams(420, -2, Gravity.CENTER))
+        setContentView(root)
     }
 
-    private fun startArena() {
+    private fun beginCameraGame() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            pendingCamera = true
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_REQUEST)
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), requestCamera)
             return
         }
-        buildArena()
+        buildCameraGame()
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == CAMERA_REQUEST && pendingCamera) {
-            pendingCamera = false
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                buildArena()
-            } else {
-                AlertDialog.Builder(this)
-                    .setTitle("Autorisation caméra")
-                    .setMessage("La caméra est nécessaire pour afficher ton environnement dans le jeu.")
-                    .setPositiveButton("Réessayer") { _, _ -> startArena() }
-                    .setNegativeButton("Retour") { _, _ -> showHome() }
-                    .show()
-            }
-        }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == requestCamera && results.isNotEmpty() && results[0] == PackageManager.PERMISSION_GRANTED) buildCameraGame()
+        else Toast.makeText(this, "Autorise la caméra pour jouer.", Toast.LENGTH_LONG).show()
     }
 
-    private fun buildArena() {
-        timer?.cancel()
-        score = 0
-        remaining = ROUND_MS
-        finished = false
-        scanOn = false
-        shieldOn = false
-
-        val page = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        val preview = CameraPreview(this) { state ->
-            runOnUiThread { cameraText?.text = "CAMÉRA\n$state" }
+    private fun buildCameraGame() {
+        score = 0; seconds = 120; roundOver = false
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        preview = TextureView(this)
+        root.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        overlay = HoloOverlay(this) {
+            if (!roundOver) { score++; hud.text = "SCAN : $score" }
         }
-        cameraPreview = preview
-        page.addView(preview, FrameLayout.LayoutParams(-1, -1))
-
-        val markers = MarkerOverlay(this) {
-            if (!finished) {
-                score += 1
-                scoreText?.text = "SCORE\n" + score.toString().padStart(3, '0')
-                Toast.makeText(this, "Balise récupérée !", Toast.LENGTH_SHORT).show()
-            }
-        }
-        markerOverlay = markers
-        page.addView(markers, FrameLayout.LayoutParams(-1, -1))
-
+        root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            background = panel(Color.argb(215, 5, 14, 25), Color.argb(180, 50, 180, 185), 15)
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(14, 8, 14, 8); background = panel(Color.argb(190, 3, 12, 27), 14f)
         }
-        top.addView(text("FIRE BATTLE\nAR EXPLORATION", 10f), LinearLayout.LayoutParams(0, dp(46), 1f))
-        cameraText = stat("CAMÉRA", "OUVERTURE", Color.rgb(75, 225, 215))
-        scoreText = stat("SCORE", "000", Color.rgb(100, 185, 255))
-        timerText = stat("MANCHE", "02:00", Color.rgb(255, 190, 75))
-        top.addView(cameraText, LinearLayout.LayoutParams(dp(86), dp(46)).apply { marginEnd = dp(5) })
-        top.addView(scoreText, LinearLayout.LayoutParams(dp(68), dp(46)).apply { marginEnd = dp(5) })
-        top.addView(timerText, LinearLayout.LayoutParams(dp(72), dp(46)).apply { marginEnd = dp(5) })
-        top.addView(actionChip("Ⅱ", "PAUSE", Color.rgb(190, 90, 80)) { pauseGame() },
-            LinearLayout.LayoutParams(dp(56), dp(46)))
-        page.addView(top, FrameLayout.LayoutParams(-1, dp(58), Gravity.TOP).apply {
-            setMargins(dp(8), dp(7), dp(8), 0)
-        })
-
-        val bottom = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(7), dp(5), dp(7), dp(5))
-            background = panel(Color.argb(205, 5, 14, 25), Color.argb(160, 50, 160, 175), 17)
+        hud = text("SCAN : 0", 17f, Color.CYAN)
+        clock = text("02:00", 17f, Color.WHITE)
+        top.addView(hud, LinearLayout.LayoutParams(0, 48, 1f))
+        top.addView(clock, LinearLayout.LayoutParams(0, 48, 1f))
+        top.addView(button("QUITTER") { showHome() }, LinearLayout.LayoutParams(110, 46))
+        root.addView(top, FrameLayout.LayoutParams(-1, 58, Gravity.TOP))
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            setPadding(10, 8, 10, 8); background = panel(Color.argb(190, 3, 12, 27), 18f)
         }
-        bottom.addView(VirtualPad(this) { x, y -> radar?.setDirection(x, y) },
-            LinearLayout.LayoutParams(dp(94), dp(94)))
-        radar = MiniRadar(this)
-        bottom.addView(radar, LinearLayout.LayoutParams(dp(72), dp(72)).apply {
-            marginStart = dp(6); marginEnd = dp(6)
-        })
-        bottom.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        bottom.addView(actionTile("◉", "SCANNER", Color.rgb(35, 190, 205)) {
-            scanOn = !scanOn
-            markers.setScan(scanOn)
-            Toast.makeText(this, if (scanOn) "Scanner activé" else "Scanner en veille", Toast.LENGTH_SHORT).show()
-        }, LinearLayout.LayoutParams(dp(66), dp(78)).apply { marginEnd = dp(5) })
-        bottom.addView(actionTile("◇", "BOUCLIER", Color.rgb(50, 175, 110)) {
-            shieldOn = !shieldOn
-            shieldText?.text = if (shieldOn) "BOUCLIER : ACTIF" else "BOUCLIER : PRÊT"
-            Toast.makeText(this, if (shieldOn) "Bouclier virtuel activé" else "Bouclier désactivé", Toast.LENGTH_SHORT).show()
-        }, LinearLayout.LayoutParams(dp(66), dp(78)).apply { marginEnd = dp(5) })
-        bottom.addView(actionTile("+", "BALISE", Color.rgb(215, 155, 55)) {
-            markers.addBeacon()
-        }, LinearLayout.LayoutParams(dp(66), dp(78)))
-        page.addView(bottom, FrameLayout.LayoutParams(-1, dp(106), Gravity.BOTTOM).apply {
-            setMargins(dp(8), 0, dp(8), dp(7))
-        })
-
-        shieldText = text("BOUCLIER : PRÊT", 10f, Color.rgb(120, 255, 175)).apply {
-            background = panel(Color.argb(200, 5, 26, 20), Color.rgb(50, 175, 110), 10)
-            setPadding(dp(8), dp(5), dp(8), dp(5))
+        controls.addView(button("◉  SCANNER") { overlay.pulse() }, LinearLayout.LayoutParams(150, 54).apply { rightMargin = 10 })
+        controls.addView(button("✦  BALISE") { overlay.addMarker() }, LinearLayout.LayoutParams(150, 54))
+        root.addView(controls, FrameLayout.LayoutParams(-2, 70, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 12 })
+        setContentView(root)
+        preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(surface: android.graphics.SurfaceTexture, width: Int, height: Int) = openCamera()
+            override fun onSurfaceTextureSizeChanged(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {}
+            override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean = true
+            override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) {}
         }
-        page.addView(shieldText, FrameLayout.LayoutParams(-2, dp(28), Gravity.TOP or Gravity.RIGHT).apply {
-            topMargin = dp(73); rightMargin = dp(10)
-        })
-        page.addView(text("TOUCHE LES BALISES • EXPLORE EN RESTANT ATTENTIF À TON ENVIRONNEMENT", 9f).apply {
-            background = panel(Color.argb(175, 5, 14, 25), Color.argb(130, 50, 180, 185), 8)
-            setPadding(dp(7), dp(4), dp(7), dp(4))
-        }, FrameLayout.LayoutParams(-2, dp(25), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(118)
-        })
-
-        setContentView(page)
-        markers.setScan(false)
-        startTimer(ROUND_MS)
-        preview.openIfReady()
-    }
-
-    private fun stat(title: String, value: String, accent: Int): TextView =
-        text("$title\n$value", 10f, accent).apply {
-            background = panel(Color.argb(225, 13, 27, 42), accent, 9)
-        }
-
-    private fun actionChip(icon: String, name: String, accent: Int, action: () -> Unit): TextView =
-        text("$icon\n$name", 10f).apply {
-            background = panel(Color.argb(225, 20, 25, 35), accent, 9)
-            isClickable = true
-            setOnClickListener { action() }
-        }
-
-    private fun actionTile(icon: String, name: String, accent: Int, action: () -> Unit): LinearLayout =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = panel(Color.argb(235, 12, 24, 38), accent, 13)
-            isClickable = true
-            setPadding(dp(2), dp(4), dp(2), dp(4))
-            addView(text(icon, 24f, accent), LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(text(name, 9f), LinearLayout.LayoutParams(-1, dp(20)))
-            setOnClickListener { action() }
-        }
-
-    private fun pauseGame() {
-        timer?.cancel()
-        AlertDialog.Builder(this)
-            .setTitle("PARTIE EN PAUSE")
-            .setMessage("Score : $score")
-            .setCancelable(false)
-            .setPositiveButton("REPRENDRE") { _, _ -> startTimer(remaining) }
-            .setNegativeButton("MENU") { _, _ -> showHome() }
-            .show()
-    }
-
-    private fun startTimer(duration: Long) {
-        timer?.cancel()
-        timer = object : CountDownTimer(duration, 250) {
+        roundTimer?.cancel()
+        roundTimer = object : CountDownTimer(120000, 1000) {
             override fun onTick(ms: Long) {
-                remaining = ms
-                timerText?.text = "MANCHE\n" + String.format("%02d:%02d", ms / 60_000, (ms % 60_000) / 1_000)
+                seconds = (ms / 1000).toInt()
+                clock.text = "%02d:%02d".format(seconds / 60, seconds % 60)
             }
             override fun onFinish() {
-                remaining = 0
-                finished = true
-                timerText?.text = "MANCHE\n00:00"
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("FIN DE LA MANCHE")
-                    .setMessage("Balises récupérées : $score")
-                    .setCancelable(false)
-                    .setPositiveButton("REJOUER") { _, _ -> buildArena() }
-                    .setNegativeButton("MENU") { _, _ -> showHome() }
-                    .show()
+                roundOver = true; clock.text = "00:00"
+                Toast.makeText(this@MainActivity, "Manche terminée • $score scans", Toast.LENGTH_LONG).show()
             }
         }.start()
     }
 
-    private inner class CameraPreview(
-        context: Context,
-        private val report: (String) -> Unit
-    ) : TextureView(context), TextureView.SurfaceTextureListener {
-        private var device: CameraDevice? = null
-        private var session: CameraCaptureSession? = null
-        private var previewSurface: Surface? = null
-        private var opening = false
-        private var activeCameraId: String? = null
-
-        init {
-            surfaceTextureListener = this
-            setBackgroundColor(Color.BLACK)
-        }
-
-        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-            openIfReady()
-        }
-        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-            startPreview()
-        }
-        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-            closeCamera()
-            return true
-        }
-        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-
-        @SuppressLint("MissingPermission")
-        fun openIfReady() {
-            if (!isAvailable || device != null || opening) return
-            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
-            try {
-                val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-                activeCameraId = manager.cameraIdList.firstOrNull { id ->
-                    manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
-                        CameraCharacteristics.LENS_FACING_BACK
-                } ?: manager.cameraIdList.firstOrNull()
-                val id = activeCameraId
-                if (id == null) {
-                    report("INDISPONIBLE")
-                    return
-                }
-                opening = true
-                manager.openCamera(id, object : CameraDevice.StateCallback() {
-                    override fun onOpened(camera: CameraDevice) {
-                        opening = false
-                        device = camera
-                        report("ACTIVE")
-                        startPreview()
-                    }
-                    override fun onDisconnected(camera: CameraDevice) {
-                        opening = false
-                        camera.close()
-                        if (device === camera) device = null
-                        report("INDISPONIBLE")
-                    }
-                    override fun onError(camera: CameraDevice, error: Int) {
-                        opening = false
-                        camera.close()
-                        if (device === camera) device = null
-                        report("INDISPONIBLE")
-                    }
-                }, Handler(Looper.getMainLooper()))
-            } catch (_: Exception) {
-                opening = false
-                report("INDISPONIBLE")
-            }
-        }
-
-        private fun startPreview() {
-            val active = device ?: return
-            val texture = surfaceTexture ?: return
-            try {
-                val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-                val id = activeCameraId ?: return
-                val size = manager.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                    ?.getOutputSizes(SurfaceTexture::class.java)
-                    ?.maxByOrNull { it.width * it.height }
-                texture.setDefaultBufferSize(size?.width ?: 1280, size?.height ?: 720)
-                session?.close()
-                previewSurface?.release()
-                val surface = Surface(texture)
-                previewSurface = surface
-                val request = active.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                    addTarget(surface)
-                    set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                }.build()
-                active.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
-                    override fun onConfigured(value: CameraCaptureSession) {
-                        if (device !== active) {
-                            value.close()
-                            return
+    private fun openCamera() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        worker = HandlerThread("CameraPreview").also { it.start() }
+        handler = Handler(worker!!.looper)
+        try {
+            val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val id = manager.cameraIdList.firstOrNull { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK }
+                ?: manager.cameraIdList.first()
+            manager.openCamera(id, object : CameraDevice.StateCallback() {
+                override fun onOpened(device: CameraDevice) {
+                    camera = device
+                    val texture = preview.surfaceTexture ?: return
+                    texture.setDefaultBufferSize(preview.width.coerceAtLeast(640), preview.height.coerceAtLeast(480))
+                    val surface = Surface(texture)
+                    val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(surface) }
+                    device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(value: CameraCaptureSession) {
+                            session = value
+                            try { value.setRepeatingRequest(request.build(), null, handler) } catch (_: Exception) {}
                         }
-                        session = value
-                        try {
-                            value.setRepeatingRequest(request, null, Handler(Looper.getMainLooper()))
-                        } catch (_: Exception) {
-                            report("INDISPONIBLE")
-                        }
-                    }
-                    override fun onConfigureFailed(value: CameraCaptureSession) {
-                        value.close()
-                        report("INDISPONIBLE")
-                    }
-                }, Handler(Looper.getMainLooper()))
-            } catch (_: Exception) {
-                report("INDISPONIBLE")
-            }
-        }
-
-        fun closeCamera() {
-            try { session?.stopRepeating() } catch (_: Exception) { }
-            try { session?.close() } catch (_: Exception) { }
-            session = null
-            try { device?.close() } catch (_: Exception) { }
-            device = null
-            try { previewSurface?.release() } catch (_: Exception) { }
-            previewSurface = null
-            opening = false
+                        override fun onConfigureFailed(value: CameraCaptureSession) {}
+                    }, handler)
+                }
+                override fun onDisconnected(device: CameraDevice) { device.close(); camera = null }
+                override fun onError(device: CameraDevice, error: Int) { device.close(); camera = null }
+            }, handler)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Caméra indisponible : ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
-    private inner class MarkerOverlay(context: Context, private val collect: () -> Unit) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val markers = mutableListOf<Pair<Float, Float>>()
-        private val random = Random(System.nanoTime())
-        private var scan = false
-
-        init { repeat(5) { addRandom() } }
-
-        private fun addRandom() {
-            markers.add(Pair(0.16f + random.nextFloat() * 0.68f, 0.24f + random.nextFloat() * 0.46f))
-        }
-
-        fun setScan(value: Boolean) {
-            scan = value
-            invalidate()
-        }
-
-        fun addBeacon() {
-            addRandom()
-            invalidate()
-            Toast.makeText(this@MainActivity, "Balise virtuelle ajoutée", Toast.LENGTH_SHORT).show()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val density = resources.displayMetrics.density
-            markers.forEachIndexed { index, marker ->
-                val x = marker.first * width
-                val y = marker.second * height
-                val radius = if (scan) 25f * density else 17f * density
-                paint.style = Paint.Style.FILL
-                paint.color = if (scan) Color.argb(55, 40, 250, 220) else Color.argb(24, 40, 220, 220)
-                canvas.drawCircle(x, y, radius * 1.8f, paint)
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 2f * density
-                paint.color = if (scan) Color.rgb(70, 255, 220) else Color.argb(170, 70, 220, 220)
-                canvas.drawCircle(x, y, radius, paint)
-                canvas.drawCircle(x, y, radius * 0.55f, paint)
-                paint.style = Paint.Style.FILL
-                paint.textAlign = Paint.Align.CENTER
-                paint.textSize = 15f * density
-                paint.color = Color.WHITE
-                canvas.drawText("✦", x, y + 5f * density, paint)
-                if (scan) {
-                    paint.textSize = 9f * density
-                    paint.color = Color.rgb(140, 255, 230)
-                    canvas.drawText("BALISE " + (index + 1), x, y + radius + 14f * density, paint)
-                }
-            }
-        }
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (event.action != MotionEvent.ACTION_DOWN) return true
-            val hitRadius = 45f * resources.displayMetrics.density
-            val hit = markers.indexOfFirst { marker ->
-                val dx = event.x - marker.first * width
-                val dy = event.y - marker.second * height
-                dx * dx + dy * dy <= hitRadius * hitRadius
-            }
-            if (hit < 0) return false
-            markers.removeAt(hit)
-            collect()
-            postDelayed({
-                addRandom()
-                invalidate()
-            }, 700)
-            invalidate()
-            return true
-        }
+    private fun stopCamera() {
+        roundTimer?.cancel(); roundTimer = null
+        try { session?.close(); camera?.close() } catch (_: Exception) {}
+        session = null; camera = null
+        worker?.quitSafely(); worker = null; handler = null
     }
 
-    private class VirtualPad(context: Context, private val move: (Float, Float) -> Unit) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private var xValue = 0f
-        private var yValue = 0f
+    override fun onPause() { stopCamera(); super.onPause() }
+    override fun onDestroy() { stopCamera(); super.onDestroy() }
 
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val radius = min(width, height) * 0.43f
-            paint.style = Paint.Style.FILL
-            paint.color = Color.argb(190, 8, 25, 40)
-            canvas.drawCircle(cx, cy, radius, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2.5f
-            paint.color = Color.rgb(45, 190, 205)
-            canvas.drawCircle(cx, cy, radius, paint)
-            paint.strokeWidth = 1f
-            paint.color = Color.argb(130, 130, 200, 210)
-            canvas.drawLine(cx - radius * 0.65f, cy, cx + radius * 0.65f, cy, paint)
-            canvas.drawLine(cx, cy - radius * 0.65f, cx, cy + radius * 0.65f, paint)
-            paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(40, 160, 185)
-            canvas.drawCircle(cx + xValue * radius * 0.5f, cy + yValue * radius * 0.5f, radius * 0.32f, paint)
-            paint.textAlign = Paint.Align.CENTER
-            paint.textSize = 8f * resources.displayMetrics.density
-            paint.color = Color.WHITE
-            canvas.drawText("EXPLORER", cx, height - 1f, paint)
+    private class HoloOverlay(context: Context, private val onScan: () -> Unit) : View(context) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val points = mutableListOf<Pair<Float, Float>>()
+        private var pulse = 0f
+        init { repeat(4) { points.add(Pair(.18f + Random.nextFloat() * .64f, .22f + Random.nextFloat() * .56f)) } }
+        fun pulse() { pulse = 1f; invalidate() }
+        fun addMarker() { points.add(Pair(.2f + Random.nextFloat() * .6f, .25f + Random.nextFloat() * .5f)); invalidate() }
+        override fun onDraw(c: Canvas) {
+            super.onDraw(c)
+            points.forEach { (x, y) ->
+                val px = x * width; val py = y * height
+                p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = Color.CYAN
+                c.drawCircle(px, py, 27f, p); c.drawCircle(px, py, 39f, p)
+                p.style = Paint.Style.FILL; p.color = Color.argb(150, 0, 220, 255)
+                c.drawCircle(px, py, 5f, p)
+                p.color = Color.WHITE; p.textSize = 13f
+                c.drawText("BALISE", px - 23f, py - 47f, p)
+            }
+            if (pulse > 0f) {
+                p.style = Paint.Style.STROKE; p.strokeWidth = 5f; p.color = Color.CYAN
+                c.drawCircle(width / 2f, height / 2f, 70f + pulse * 90f, p)
+                pulse = (pulse - .12f).coerceAtLeast(0f)
+                postInvalidateDelayed(30)
+            }
         }
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            val cx = width / 2f
-            val cy = height / 2f
-            val radius = min(width, height) * 0.38f
-            when (event.action) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    xValue = ((event.x - cx) / radius).coerceIn(-1f, 1f)
-                    yValue = ((event.y - cy) / radius).coerceIn(-1f, 1f)
-                    move(xValue, yValue)
-                    invalidate()
-                    return true
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            if (e.action == android.view.MotionEvent.ACTION_DOWN) {
+                val hit = points.indexOfFirst { (x, y) ->
+                    val dx = e.x - x * width; val dy = e.y - y * height
+                    dx * dx + dy * dy < 52f * 52f
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    xValue = 0f
-                    yValue = 0f
-                    move(0f, 0f)
-                    invalidate()
-                    return true
-                }
+                if (hit >= 0) { points.removeAt(hit); onScan(); invalidate() }
+                return true
             }
             return true
-        }
-    }
-
-    private class MiniRadar(context: Context) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private var xValue = 0f
-        private var yValue = 0f
-
-        fun setDirection(x: Float, y: Float) {
-            xValue = x
-            yValue = y
-            invalidate()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f
-            val cy = height / 2f
-            val radius = min(width, height) * 0.43f
-            paint.style = Paint.Style.FILL
-            paint.color = Color.argb(220, 8, 20, 32)
-            canvas.drawCircle(cx, cy, radius, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 1.2f
-            paint.color = Color.rgb(55, 150, 165)
-            canvas.drawCircle(cx, cy, radius, paint)
-            canvas.drawCircle(cx, cy, radius * 0.58f, paint)
-            canvas.drawLine(cx - radius, cy, cx + radius, cy, paint)
-            canvas.drawLine(cx, cy - radius, cx, cy + radius, paint)
-            paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(110, 255, 180)
-            canvas.drawCircle(cx + xValue * radius * 0.55f, cy + yValue * radius * 0.55f, 4f, paint)
-            paint.color = Color.rgb(255, 190, 65)
-            canvas.drawCircle(cx - radius * 0.4f, cy - radius * 0.25f, 3f, paint)
         }
     }
 }
