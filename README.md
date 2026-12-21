@@ -1,22 +1,32 @@
 # FIRE BATTLE
 
-Jeu Android multijoueur en réalité augmentée, conçu pour des parties locales jusqu'à 4 joueurs.
+Prototype Android de jeu mobile en réalité augmentée, prévu pour **2 joueurs maximum**.
 
-## Vision
-- Vue à la première personne en mode paysage.
-- Caméra AR affichant l'environnement réel et des éléments virtuels.
-- Partie locale via le point d'accès Wi-Fi d'un téléphone hôte, sans Internet.
-- Mode LAST SURVIVOR : le dernier joueur encore en jeu gagne.
-- Interface mobile inspirée des références visuelles fournies.
+## Vision du jeu
+- Mode paysage sur Android.
+- Expérience AR avec caméra et éléments holographiques entièrement virtuels.
+- Partie locale prévue via le point d'accès Wi-Fi d'un téléphone hôte, sans Internet.
+- Deux joueurs maximum : un hôte et un invité.
+- Défi de collecte d'orbes et classement par points.
 
-## Architecture prévue
-- Android natif : Kotlin et Jetpack Compose.
-- AR : ARCore (sur les appareils compatibles).
-- Réseau local : découverte des parties et synchronisation des états de jeu.
-- Communication : UDP pour les mises à jour rapides, avec mécanisme fiable séparé pour les événements importants.
+## État actuel
+- Structure Android native en Kotlin.
+- Menu principal, écran de création de salle et saisie d'un code à 4 chiffres.
+- Démo locale de collecte d'orbes tactiles.
+- Compilation APK debug automatisée avec GitHub Actions.
 
-## Sécurité et limites
-FIRE BATTLE est un jeu vidéo avec effets et interactions entièrement virtuels. Aucun accessoire ou objet réel n'est nécessaire. Les tests doivent se faire dans un espace dégagé, en marchant calmement et sans courir.
+## À développer
+- Intégration de la caméra et d'une vraie couche AR, sur les appareils compatibles.
+- Découverte et connexion réseau locale entre deux appareils.
+- Synchronisation des scores et de l'état de la partie.
+- Gestion de reconnexion, déconnexion et fin de manche.
+- Tests sur deux téléphones Android réels.
 
-## État du projet
-Dépôt initialisé. La structure Android et la compilation automatisée seront ajoutées dans les prochaines étapes.
+## Réseau et performances
+Le plafond de deux joueurs réduit la quantité de données à synchroniser par rapport à quatre joueurs. Cela ne garantit toutefois pas l'absence de latence : les performances dépendront du Wi-Fi local, des téléphones et de la fréquence de synchronisation. Le jeu devra être mesuré sur deux appareils.
+
+## Sécurité
+Les interactions sont virtuelles et abstraites : orbes et marqueurs holographiques. Aucun objet réel ni accessoire n'est nécessaire. Pour les essais AR, rester dans un espace dégagé, marcher calmement et garder l'attention sur l'environnement.
+
+## Build
+Le workflow GitHub Actions compile l'APK debug et le publie comme artefact de workflow.
