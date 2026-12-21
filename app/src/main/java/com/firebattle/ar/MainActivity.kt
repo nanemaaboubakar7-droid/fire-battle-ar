@@ -196,6 +196,23 @@ class MainActivity : Activity() {
         fun addMarker() { points.add(Pair(.2f + Random.nextFloat() * .6f, .25f + Random.nextFloat() * .5f)); invalidate() }
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
+            // Coins HUD futuristes : repères d'interface, sans masquer la caméra.
+            p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = Color.argb(210, 35, 205, 255)
+            val m = 22f; val l = 34f
+            c.drawLine(m, m, m + l, m, p); c.drawLine(m, m, m, m + l, p)
+            c.drawLine(width - m, m, width - m - l, m, p); c.drawLine(width - m, m, width - m, m + l, p)
+            c.drawLine(m, height - m, m + l, height - m, p); c.drawLine(m, height - m, m, height - m - l, p)
+            c.drawLine(width - m, height - m, width - m - l, height - m, p); c.drawLine(width - m, height - m, width - m, height - m - l, p)
+
+            // Réticule de scan central : repère visuel, pas un viseur d'arme.
+            val cx = width / 2f; val cy = height / 2f
+            p.strokeWidth = 2f; p.color = Color.argb(170, 190, 245, 255)
+            c.drawCircle(cx, cy, 24f, p)
+            c.drawLine(cx - 38f, cy, cx - 29f, cy, p); c.drawLine(cx + 29f, cy, cx + 38f, cy, p)
+            c.drawLine(cx, cy - 38f, cx, cy - 29f, p); c.drawLine(cx, cy + 29f, cx, cy + 38f, p)
+            p.style = Paint.Style.FILL; p.color = Color.WHITE; p.textSize = 11f
+            c.drawText("SCAN AREA", cx - 31f, cy + 54f, p)
+
             points.forEach { (x, y) ->
                 val px = x * width; val py = y * height
                 p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = Color.CYAN
