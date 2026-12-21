@@ -82,8 +82,12 @@ class MainActivity : Activity() {
         box.addView(text("HOLOGRAM ARENA  •  2 JOUEURS MAX", 13f, Color.CYAN))
         box.addView(text("CAMÉRA + MARQUEURS HOLOGRAPHIQUES", 12f, Color.LTGRAY))
         box.addView(button("OUVRIR LA CAMÉRA") { beginCameraGame() },
-            LinearLayout.LayoutParams(270, 58).apply { topMargin = 26 })
-        box.addView(text("Démo AR : marqueurs virtuels à scanner", 11f, Color.GRAY))
+            LinearLayout.LayoutParams(270, 54).apply { topMargin = 20 })
+        box.addView(button("CRÉER UNE PARTIE WI-FI") { hostLocalGame() },
+            LinearLayout.LayoutParams(270, 50).apply { topMargin = 10 })
+        box.addView(button("REJOINDRE UN AMI") { joinLocalGame() },
+            LinearLayout.LayoutParams(270, 50).apply { topMargin = 8 })
+        box.addView(text("Point d’accès Android • 2 joueurs • 2 minutes", 11f, Color.GRAY))
         root.addView(box, FrameLayout.LayoutParams(420, -2, Gravity.CENTER))
         setContentView(root)
     }
@@ -182,7 +186,8 @@ class MainActivity : Activity() {
             runOnUiThread { Toast.makeText(this, "Connexion avec l'autre téléphone interrompue.", Toast.LENGTH_LONG).show() }
         }
     }
-\n    private fun localWifiIp(): String? {
+
+    private fun localWifiIp(): String? {
         return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
             while (interfaces.hasMoreElements()) {
@@ -200,7 +205,8 @@ class MainActivity : Activity() {
         try { peerSocket?.close(); serverSocket?.close() } catch (_: Exception) {}
         peerSocket = null; serverSocket = null; networkWriter = null; networkStatus = "HORS LIGNE"; remoteScore = 0
     }
-\n    private fun beginCameraGame() {
+
+    private fun beginCameraGame() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), requestCamera)
             return
@@ -221,7 +227,11 @@ class MainActivity : Activity() {
         preview = TextureView(this)
         root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         overlay = HoloOverlay(this) {
-            if (!roundOver) { score++; hud.text = "SCAN : $score" }
+            if (!roundOver) {
+                score++
+                hud.text = "VOUS : $score   •   ADVERSAIRE : $remoteScore"
+                sendNetworkMessage("SCAN:$score")
+            }
         }
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         val top = LinearLayout(this).apply {
