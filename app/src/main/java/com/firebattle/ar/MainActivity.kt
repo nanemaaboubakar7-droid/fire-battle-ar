@@ -84,7 +84,7 @@ class MainActivity : Activity() {
         }
         panel.addView(label(if (host) "SALLE CRÉÉE" else "REJOINDRE", 28f))
         panel.addView(label(if (host) "CODE DE SALLE : $roomCode" else "Salle locale", 20f, Color.rgb(74, 211, 255)))
-        panel.addView(label("Joueurs : 1 / 4", 16f, Color.LTGRAY))
+        panel.addView(label("Joueurs : 1 / 2", 16f, Color.LTGRAY))
         panel.addView(label("En attente de la connexion réseau locale.", 12f, Color.GRAY))
         panel.addView(actionButton("LANCER LA DÉMO") { startArena() },
             LinearLayout.LayoutParams(250, 58).apply { topMargin = 24 })
