@@ -115,6 +115,8 @@ class MainActivity : Activity() {
                 if (hello == "FIRE_BATTLE_HELLO") {
                     output.write("FIRE_BATTLE_OK\n"); output.flush()
                     networkStatus = "JOUEUR CONNECTÉ"
+                    networkWriter = output
+                    Thread { listenForNetworkMessages(input) }.start()
                     runOnUiThread { Toast.makeText(this, "Deuxième téléphone connecté !", Toast.LENGTH_LONG).show() }
                 }
             } catch (e: Exception) {
@@ -143,6 +145,8 @@ class MainActivity : Activity() {
                 output.write("FIRE_BATTLE_HELLO\n"); output.flush()
                 if (input.readLine() == "FIRE_BATTLE_OK") {
                     networkStatus = "CONNECTÉ À L’HÔTE"
+                    networkWriter = output
+                    Thread { listenForNetworkMessages(input) }.start()
                     runOnUiThread { Toast.makeText(this, "Connexion Wi-Fi réussie !", Toast.LENGTH_LONG).show() }
                 } else socket.close()
             } catch (e: Exception) {
