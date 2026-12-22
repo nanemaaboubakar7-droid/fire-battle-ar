@@ -34,6 +34,8 @@ class MainActivity : Activity() {
     private lateinit var preview: TextureView
     private var camera: CameraDevice? = null
     private var previewSize: Size? = null
+    private var cameraSensorOrientation = 0
+    private var cameraLensFacing = CameraCharacteristics.LENS_FACING_BACK
     private var session: CameraCaptureSession? = null
     private var worker: HandlerThread? = null
     private var handler: Handler? = null
@@ -293,13 +295,20 @@ class MainActivity : Activity() {
             val id = manager.cameraIdList.firstOrNull { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK }
                 ?: manager.cameraIdList.first()
             val characteristics = manager.getCameraCharacteristics(id)
+            cameraSensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+            cameraLensFacing = characteristics.get(CameraCharacteristics.LENS_FACING) ?: CameraCharacteristics.LENS_FACING_BACK
             val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             val sizes = map?.getOutputSizes(android.graphics.SurfaceTexture::class.java)
             val targetRatio = preview.width.toDouble() / preview.height.coerceAtLeast(1)
-            previewSize = sizes?.minByOrNull { size ->
-                abs(size.width.toDouble() / size.height - targetRatio) * 1000.0 +
-                    abs(size.width - preview.width) * 0.001
-            } ?: Size(preview.width.coerceAtLeast(640), preview.height.coerceAtLeast(480))
+            val landscapeSizes = sizes?.filter { size ->
+                val ratio = size.width.toDouble() / size.height.coerceAtLeast(1)
+                ratio >= 1.5 && ratio <= 2.0 && size.width <= 1920 && size.height <= 1080
+            }
+            previewSize = landscapeSizes?.maxByOrNull { it.width.toLong() * it.height }
+                ?: sizes?.minByOrNull { size ->
+                    abs(size.width.toDouble() / size.height.coerceAtLeast(1) - targetRatio) * 1000.0
+                }
+                ?: Size(preview.width.coerceAtLeast(640), preview.height.coerceAtLeast(480))
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(device: CameraDevice) {
                     camera = device
@@ -308,11 +317,20 @@ class MainActivity : Activity() {
                     texture.setDefaultBufferSize(chosen.width, chosen.height)
                     applyPreviewTransform(preview.width, preview.height)
                     val surface = Surface(texture)
-                    val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(surface) }
+                    val requestBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                        addTarget(surface)
+                        val afModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+                        if (afModes.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)) {
+                            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                        } else if (afModes.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)) {
+                            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                        }
+                        set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    }
                     device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(value: CameraCaptureSession) {
                             session = value
-                            try { value.setRepeatingRequest(request.build(), null, handler) } catch (_: Exception) {}
+                            try { value.setRepeatingRequest(requestBuilder.build(), null, handler) } catch (_: Exception) {}
                         }
                         override fun onConfigureFailed(value: CameraCaptureSession) {}
                     }, handler)
@@ -328,13 +346,33 @@ class MainActivity : Activity() {
     private fun applyPreviewTransform(viewWidth: Int, viewHeight: Int) {
         val size = previewSize ?: return
         if (viewWidth <= 0 || viewHeight <= 0) return
-        val scale = max(viewWidth.toFloat() / size.width, viewHeight.toFloat() / size.height)
-        val scaledWidth = size.width * scale
-        val scaledHeight = size.height * scale
-        val matrix = Matrix().apply {
-            setScale(scale, scale)
-            postTranslate((viewWidth - scaledWidth) / 2f, (viewHeight - scaledHeight) / 2f)
+
+        // Aligne le flux Camera2 sur la rotation réelle de l'écran paysage.
+        val displayDegrees = when (windowManager.defaultDisplay.rotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
         }
+        val facingSign = if (cameraLensFacing == CameraCharacteristics.LENS_FACING_FRONT) -1 else 1
+        val rotation = (cameraSensorOrientation - displayDegrees * facingSign + 360) % 360
+
+        val centerX = size.width / 2f
+        val centerY = size.height / 2f
+        val matrix = Matrix().apply { setRotate(rotation.toFloat(), centerX, centerY) }
+        val rotatedBounds = RectF(0f, 0f, size.width.toFloat(), size.height.toFloat())
+        matrix.mapRect(rotatedBounds)
+
+        val scale = max(
+            viewWidth.toFloat() / rotatedBounds.width().coerceAtLeast(1f),
+            viewHeight.toFloat() / rotatedBounds.height().coerceAtLeast(1f)
+        )
+        matrix.postTranslate(-rotatedBounds.left, -rotatedBounds.top)
+        matrix.postScale(scale, scale)
+        matrix.postTranslate(
+            (viewWidth - rotatedBounds.width() * scale) / 2f,
+            (viewHeight - rotatedBounds.height() * scale) / 2f
+        )
         preview.setTransform(matrix)
     }
 
@@ -354,8 +392,12 @@ class MainActivity : Activity() {
         private data class Enemy(var x: Float, var y: Float, var energy: Int = 100)
         private val enemies = mutableListOf<Enemy>()
         private var pulse = 0f
+        private var scanCharges = 12
         init { repeat(3) { enemies.add(Enemy(.22f + Random.nextFloat() * .56f, .28f + Random.nextFloat() * .42f)) } }
-        fun pulse() { pulse = 1f; invalidate() }
+        fun pulse() {
+            if (scanCharges > 0) { scanCharges--; pulse = 1f; invalidate() }
+            else Toast.makeText(context, "Plus de charges de scan", Toast.LENGTH_SHORT).show()
+        }
         fun addMarker() { enemies.add(Enemy(.2f + Random.nextFloat() * .6f, .25f + Random.nextFloat() * .5f)); invalidate() }
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
@@ -401,7 +443,13 @@ class MainActivity : Activity() {
             c.drawLine(width - 40f, height - 72f, width - 24f, height - 72f, p)
             c.drawLine(width - 78f, height - 56f, width - 78f, height - 39f, p)
             p.style = Paint.Style.FILL; p.color = Color.WHITE; p.textSize = 10f
-            c.drawText("BLASTER", width - 91f, height - 10f, p)
+            c.drawText("ÉMETTEUR", width - 91f, height - 10f, p)
+            p.style = Paint.Style.FILL; p.color = Color.argb(205, 4, 20, 42)
+            c.drawRoundRect(20f, height - 82f, 150f, height - 24f, 12f, 12f, p)
+            p.color = Color.CYAN; p.textSize = 11f
+            c.drawText("CHARGES SCAN", 30f, height - 58f, p)
+            p.color = Color.WHITE; p.textSize = 18f
+            c.drawText("$scanCharges / 12", 30f, height - 34f, p)
             if (pulse > 0f) {
                 p.style = Paint.Style.STROKE; p.strokeWidth = 5f; p.color = Color.CYAN
                 c.drawCircle(width / 2f, height / 2f, 70f + pulse * 90f, p)
