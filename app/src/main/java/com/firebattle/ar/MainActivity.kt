@@ -13,6 +13,10 @@ import android.os.HandlerThread
 import android.view.Gravity
 import android.view.Surface
 import android.view.TextureView
+import android.util.Size
+import android.graphics.Matrix
+import kotlin.math.max
+import kotlin.math.abs
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -29,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var preview: TextureView
     private var camera: CameraDevice? = null
+    private var previewSize: Size? = null
     private var session: CameraCaptureSession? = null
     private var worker: HandlerThread? = null
     private var handler: Handler? = null
@@ -254,7 +259,9 @@ class MainActivity : Activity() {
         setContentView(root)
         preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(surface: android.graphics.SurfaceTexture, width: Int, height: Int) = openCamera()
-            override fun onSurfaceTextureSizeChanged(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {}
+            override fun onSurfaceTextureSizeChanged(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {
+                applyPreviewTransform(width, height)
+            }
             override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean = true
             override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) {}
         }
@@ -285,11 +292,21 @@ class MainActivity : Activity() {
             val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
             val id = manager.cameraIdList.firstOrNull { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK }
                 ?: manager.cameraIdList.first()
+            val characteristics = manager.getCameraCharacteristics(id)
+            val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            val sizes = map?.getOutputSizes(android.graphics.SurfaceTexture::class.java)
+            val targetRatio = preview.width.toDouble() / preview.height.coerceAtLeast(1)
+            previewSize = sizes?.minByOrNull { size ->
+                abs(size.width.toDouble() / size.height - targetRatio) * 1000.0 +
+                    abs(size.width - preview.width) * 0.001
+            } ?: Size(preview.width.coerceAtLeast(640), preview.height.coerceAtLeast(480))
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(device: CameraDevice) {
                     camera = device
                     val texture = preview.surfaceTexture ?: return
-                    texture.setDefaultBufferSize(preview.width.coerceAtLeast(640), preview.height.coerceAtLeast(480))
+                    val chosen = previewSize ?: Size(preview.width.coerceAtLeast(640), preview.height.coerceAtLeast(480))
+                    texture.setDefaultBufferSize(chosen.width, chosen.height)
+                    applyPreviewTransform(preview.width, preview.height)
                     val surface = Surface(texture)
                     val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(surface) }
                     device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
@@ -308,7 +325,21 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun applyPreviewTransform(viewWidth: Int, viewHeight: Int) {
+        val size = previewSize ?: return
+        if (viewWidth <= 0 || viewHeight <= 0) return
+        val scale = max(viewWidth.toFloat() / size.width, viewHeight.toFloat() / size.height)
+        val scaledWidth = size.width * scale
+        val scaledHeight = size.height * scale
+        val matrix = Matrix().apply {
+            setScale(scale, scale)
+            postTranslate((viewWidth - scaledWidth) / 2f, (viewHeight - scaledHeight) / 2f)
+        }
+        preview.setTransform(matrix)
+    }
+
     private fun stopCamera() {
+        previewSize = null
         roundTimer?.cancel(); roundTimer = null
         try { session?.close(); camera?.close() } catch (_: Exception) {}
         session = null; camera = null
@@ -320,11 +351,12 @@ class MainActivity : Activity() {
 
     private class HoloOverlay(context: Context, private val onScan: () -> Unit) : View(context) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val points = mutableListOf<Pair<Float, Float>>()
+        private data class Enemy(var x: Float, var y: Float, var energy: Int = 100)
+        private val enemies = mutableListOf<Enemy>()
         private var pulse = 0f
-        init { repeat(4) { points.add(Pair(.18f + Random.nextFloat() * .64f, .22f + Random.nextFloat() * .56f)) } }
+        init { repeat(3) { enemies.add(Enemy(.22f + Random.nextFloat() * .56f, .28f + Random.nextFloat() * .42f)) } }
         fun pulse() { pulse = 1f; invalidate() }
-        fun addMarker() { points.add(Pair(.2f + Random.nextFloat() * .6f, .25f + Random.nextFloat() * .5f)); invalidate() }
+        fun addMarker() { enemies.add(Enemy(.2f + Random.nextFloat() * .6f, .25f + Random.nextFloat() * .5f)); invalidate() }
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
             // Coins HUD futuristes : repères d'interface, sans masquer la caméra.
@@ -344,15 +376,32 @@ class MainActivity : Activity() {
             p.style = Paint.Style.FILL; p.color = Color.WHITE; p.textSize = 11f
             c.drawText("SCAN AREA", cx - 31f, cy + 54f, p)
 
-            points.forEach { (x, y) ->
-                val px = x * width; val py = y * height
-                p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = Color.CYAN
-                c.drawCircle(px, py, 27f, p); c.drawCircle(px, py, 39f, p)
-                p.style = Paint.Style.FILL; p.color = Color.argb(150, 0, 220, 255)
-                c.drawCircle(px, py, 5f, p)
-                p.color = Color.WHITE; p.textSize = 13f
-                c.drawText("BALISE", px - 23f, py - 47f, p)
+            // Adversaires holographiques fictifs, dessinés au-dessus de la caméra.
+            enemies.forEach { enemy ->
+                val px = enemy.x * width; val py = enemy.y * height
+                p.style = Paint.Style.STROKE; p.strokeWidth = 3.5f; p.color = Color.CYAN
+                c.drawCircle(px, py - 31f, 13f, p)
+                c.drawRoundRect(px - 13f, py - 15f, px + 13f, py + 25f, 8f, 8f, p)
+                c.drawLine(px - 9f, py - 8f, px - 25f, py + 12f, p)
+                c.drawLine(px + 9f, py - 8f, px + 25f, py + 12f, p)
+                c.drawLine(px - 7f, py + 24f, px - 16f, py + 47f, p)
+                c.drawLine(px + 7f, py + 24f, px + 16f, py + 47f, p)
+                p.style = Paint.Style.FILL; p.color = Color.argb(190, 0, 20, 35)
+                c.drawRoundRect(px - 28f, py - 61f, px + 28f, py - 53f, 4f, 4f, p)
+                p.color = if (enemy.energy > 50) Color.GREEN else Color.YELLOW
+                c.drawRoundRect(px - 27f, py - 60f, px - 27f + 54f * enemy.energy / 100f, py - 54f, 3f, 3f, p)
+                p.color = Color.WHITE; p.textSize = 12f
+                c.drawText("HOLO \${enemy.energy}%", px - 29f, py + 64f, p)
             }
+            // Icône abstraite d'émetteur d'énergie fictif.
+            p.style = Paint.Style.FILL; p.color = Color.argb(190, 4, 20, 42)
+            c.drawRoundRect(width - 116f, height - 112f, width - 20f, height - 24f, 16f, 16f, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 4f; p.color = Color.CYAN
+            c.drawRoundRect(width - 95f, height - 88f, width - 40f, height - 56f, 8f, 8f, p)
+            c.drawLine(width - 40f, height - 72f, width - 24f, height - 72f, p)
+            c.drawLine(width - 78f, height - 56f, width - 78f, height - 39f, p)
+            p.style = Paint.Style.FILL; p.color = Color.WHITE; p.textSize = 10f
+            c.drawText("BLASTER", width - 91f, height - 10f, p)
             if (pulse > 0f) {
                 p.style = Paint.Style.STROKE; p.strokeWidth = 5f; p.color = Color.CYAN
                 c.drawCircle(width / 2f, height / 2f, 70f + pulse * 90f, p)
@@ -362,11 +411,16 @@ class MainActivity : Activity() {
         }
         override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
             if (e.action == android.view.MotionEvent.ACTION_DOWN) {
-                val hit = points.indexOfFirst { (x, y) ->
-                    val dx = e.x - x * width; val dy = e.y - y * height
-                    dx * dx + dy * dy < 52f * 52f
+                val hit = enemies.indexOfFirst { enemy ->
+                    val dx = e.x - enemy.x * width; val dy = e.y - enemy.y * height
+                    dx * dx + dy * dy < 66f * 66f
                 }
-                if (hit >= 0) { points.removeAt(hit); onScan(); invalidate() }
+                if (hit >= 0) {
+                    val enemy = enemies[hit]
+                    enemy.energy = (enemy.energy - 25).coerceAtLeast(0)
+                    if (enemy.energy == 0) { enemies.removeAt(hit); onScan() }
+                    invalidate()
+                }
                 return true
             }
             return true
