@@ -393,12 +393,13 @@ class MainActivity : Activity() {
         private val enemies = mutableListOf<Enemy>()
         private var pulse = 0f
         private var scanCharges = 12
-        init { repeat(3) { enemies.add(Enemy(.22f + Random.nextFloat() * .56f, .28f + Random.nextFloat() * .42f)) } }
+        private var hitFlash = 0f
+        init { repeat(4) { enemies.add(Enemy(.18f + Random.nextFloat() * .64f, .28f + Random.nextFloat() * .40f)) } }
         fun pulse() {
             if (scanCharges > 0) { scanCharges--; pulse = 1f; invalidate() }
             else Toast.makeText(context, "Plus de charges de scan", Toast.LENGTH_SHORT).show()
         }
-        fun addMarker() { enemies.add(Enemy(.2f + Random.nextFloat() * .6f, .25f + Random.nextFloat() * .5f)); invalidate() }
+        fun addMarker() { if (enemies.size < 7) enemies.add(Enemy(.2f + Random.nextFloat() * .6f, .25f + Random.nextFloat() * .5f)) else Toast.makeText(context, "Toutes les balises sont actives", Toast.LENGTH_SHORT).show(); invalidate() }
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
             // Coins HUD futuristes : repères d'interface, sans masquer la caméra.
@@ -416,7 +417,9 @@ class MainActivity : Activity() {
             c.drawLine(cx - 38f, cy, cx - 29f, cy, p); c.drawLine(cx + 29f, cy, cx + 38f, cy, p)
             c.drawLine(cx, cy - 38f, cx, cy - 29f, p); c.drawLine(cx, cy + 29f, cx, cy + 38f, p)
             p.style = Paint.Style.FILL; p.color = Color.WHITE; p.textSize = 11f
-            c.drawText("SCAN AREA", cx - 31f, cy + 54f, p)
+            c.drawText("ZONE DE SCAN", cx - 40f, cy + 54f, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f; p.color = Color.argb(70, 90, 220, 255)
+            c.drawCircle(cx, cy, 48f, p)
 
             // Adversaires holographiques fictifs, dessinés au-dessus de la caméra.
             enemies.forEach { enemy ->
@@ -450,6 +453,12 @@ class MainActivity : Activity() {
             c.drawText("CHARGES SCAN", 30f, height - 58f, p)
             p.color = Color.WHITE; p.textSize = 18f
             c.drawText("$scanCharges / 12", 30f, height - 34f, p)
+            if (hitFlash > 0f) {
+                p.style = Paint.Style.STROKE; p.strokeWidth = 7f; p.color = Color.argb((hitFlash * 180).toInt(), 70, 245, 255)
+                c.drawCircle(width / 2f, height / 2f, 95f + (1f - hitFlash) * 70f, p)
+                hitFlash = (hitFlash - .08f).coerceAtLeast(0f)
+                postInvalidateDelayed(30)
+            }
             if (pulse > 0f) {
                 p.style = Paint.Style.STROKE; p.strokeWidth = 5f; p.color = Color.CYAN
                 c.drawCircle(width / 2f, height / 2f, 70f + pulse * 90f, p)
@@ -464,9 +473,19 @@ class MainActivity : Activity() {
                     dx * dx + dy * dy < 66f * 66f
                 }
                 if (hit >= 0) {
+                    if (scanCharges <= 0) {
+                        Toast.makeText(context, "Énergie de scan épuisée", Toast.LENGTH_SHORT).show()
+                        return true
+                    }
+                    scanCharges--
                     val enemy = enemies[hit]
                     enemy.energy = (enemy.energy - 25).coerceAtLeast(0)
-                    if (enemy.energy == 0) { enemies.removeAt(hit); onScan() }
+                    hitFlash = 1f
+                    if (enemy.energy == 0) {
+                        enemies.removeAt(hit)
+                        onScan()
+                        enemies.add(Enemy(.18f + Random.nextFloat() * .64f, .28f + Random.nextFloat() * .40f))
+                    }
                     invalidate()
                 }
                 return true
